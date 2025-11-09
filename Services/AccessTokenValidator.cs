@@ -32,9 +32,8 @@ public class AccessTokenValidator(IOptions<JWTOptions> jwtOptions) : IAccessToke
     private byte[] CreateSignature(string message)
     {
         var hmacsha256 = new HMACSHA256(Encoding.UTF8.GetBytes(accessTokenSecretKey));
-        
-        return hmacsha256.ComputeHash(Encoding.UTF8.GetBytes(message));;
 
+        return hmacsha256.ComputeHash(Encoding.UTF8.GetBytes(message)); ;
     }
     private static (bool success, Header? headerObject) GetHeaderFromBase64String(string base64String)
     {
@@ -79,25 +78,27 @@ public class AccessTokenValidator(IOptions<JWTOptions> jwtOptions) : IAccessToke
 
     }
 
-    private  (bool success, int userId, string errorMessage) ValidateMessage(string[] segments)
+    private static (bool success, string errorMessage) ValidateSegments(string[] segments)
     {
-        bool success = false;
-        int userId = 0;
-        string errorMessage = string.Empty;
 
         if (segments.Length != 3)
         {
-            errorMessage = "JWT segments count failure. It should contain three base64 encoded segments separated by a dot: header.payload.signature";
-
-            return (success, userId, errorMessage);
+            return (false, "JWT segments count failure. It should contain three base64 encoded segments separated by a dot: header.payload.signature");
         }
 
-        if (segments[0].Length == 0 || segments[1].Length == 0 || segments[2].Length == 0)
+        if (segments.Any(x => x.Length == 0))
         {
-            errorMessage = "Missing some of: header, payload or signature";
-
-            return (success, userId, errorMessage);
+            return (false, "Missing header, payload or signature");
         }
+
+        return (true, string.Empty);
+
+
+    }
+
+    private (bool success, int userId, string errorMessage) ValidateMessage(string[] segments)
+    {
+        int userId = 0;
 
         var header = GetHeaderFromBase64String(segments[0]);
 
@@ -105,86 +106,84 @@ public class AccessTokenValidator(IOptions<JWTOptions> jwtOptions) : IAccessToke
 
         if ((header.success == false) || (payload.success == false))
         {
-            errorMessage = "Message decode error. Malformed JSON or not valid base64 urlsafe encoding.";
-
-            return (success, userId, errorMessage);
+            return (false, userId, "Message decode error. Malformed JSON invalid types or not valid base64 urlsafe encoding.");
         }
 
         if (header.headerObject?.typ != _typ | header.headerObject?.alg != _alg)
         {
-            errorMessage = "Cannot validate header info.";
-
-            return (success, userId, errorMessage);
+            return (false, userId, "Cannot validate header info.");
         }
 
         if ((payload.payloadObject?.iat == null) ||
         (payload.payloadObject?.iat) < DateTimeOffset.UtcNow.AddMinutes(-accessTokenValidityMins).ToUnixTimeSeconds() ||
         (payload.payloadObject?.iat) > DateTimeOffset.UtcNow.ToUnixTimeSeconds())
         {
-            errorMessage = "Payload expiry or issued in the future or missing.";
-
-            return (success, userId, errorMessage);
+            return (false, userId, "Payload expiry or issued in the future or missing.");
         }
 
-        if (payload.payloadObject?.uid is not null)
+        if (payload.payloadObject?.uid is not null && payload.payloadObject?.uid > 0)
         {
             userId = (int)payload.payloadObject.uid;
 
-            return (true, userId, errorMessage);
+            return (true, userId, string.Empty);
         }
-        else
-        {
-            errorMessage = "Payload uid must have a value.";
 
-            return (success, userId, errorMessage);
+        return (false, userId, "Payload uid must have a value that is greater than zero.");
+    }
+
+    private (bool success, string errorMessage) ValidateSignature(string[] segments)
+    {
+        byte[] messageHash = CreateSignature(string.Join(segmentDelimiter, segments[0], segments[1]));
+
+        var (success, bytes) = GetBytesFromBase64String(segments[2]);
+
+        if (success == false)
+        {
+            return (false, "Signature is not in base64 urlsafe encoded format or malformed.");
         }
+
+        if (!CryptographicOperations.FixedTimeEquals(messageHash, bytes))
+        {
+            return (false, "Signature verification failed.");
+        }
+
+        return (true, string.Empty);
 
     }
     public (bool success, int userId, string errorMessage) Validate(string JWT)
     {
 
-        bool success = false;
         int userId = 0;
         string errorMessage = string.Empty;
         string[] segments = JWT.Split(segmentDelimiter);
 
+
+        var segmentsValidationResult = ValidateSegments(segments);
+
+        if (segmentsValidationResult.success == false)
+        {
+            return (false, 0, segmentsValidationResult.errorMessage);
+        }
+
+
         var messageValidationResult = ValidateMessage(segments);
 
-        if (messageValidationResult.success == true)
+        if (messageValidationResult.success == false)
         {
-            userId = messageValidationResult.userId;
-
-            string message = string.Join(segmentDelimiter, segments[0], segments[1]);
-
-            byte[] hashToValidate = CreateSignature(message);
-
-            var signatureBytes = GetBytesFromBase64String(segments[2]);
-
-            if (signatureBytes.success == false)
-            {
-                errorMessage = "Signature is not in base64 urlsafe encoded format.";
-
-                return (success, userId, errorMessage);
-            }
-
-            if (CryptographicOperations.FixedTimeEquals(hashToValidate, signatureBytes.bytes))
-            {
-                return (true, userId, errorMessage);
-            }
-            else
-            {
-                errorMessage = "Signature verification failed.";
-
-                return (success, userId, errorMessage);
-            }
-
+            return (false, userId, messageValidationResult.errorMessage);
         }
-        else
+
+        userId = messageValidationResult.userId;
+
+
+        var signatureValidationResult = ValidateSignature(segments);
+
+        if (signatureValidationResult.success == false)
         {
-            errorMessage = messageValidationResult.errorMessage;
-
-            return (false, userId, errorMessage);
+            return (false, userId, signatureValidationResult.errorMessage);
         }
+
+        return (true, userId, errorMessage);
 
     }
 }

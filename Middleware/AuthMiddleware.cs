@@ -16,13 +16,13 @@ public class AuthMiddleware(RequestDelegate next, ILogger<AuthMiddleware> logger
         string requestMethod = context.Request.Method;
         string requestPath = context.Request.Path;
 
-        _logger.LogInformation("Incoming request: {Method} {Path}", context.Request.Method, context.Request.Path);
+        _logger.LogInformation("Incoming request: {Method} {Path}", requestMethod, requestPath);
 
         if (publicEndpoints.Any(x => x.Contains(requestPath, StringComparison.OrdinalIgnoreCase)))
         {
-            await _next(context);
-
             _logger.LogInformation("Endpoint is public");
+
+            await _next(context);
         }
         else
         {
@@ -40,7 +40,7 @@ public class AuthMiddleware(RequestDelegate next, ILogger<AuthMiddleware> logger
 
                     await _next(context);
 
-                    _logger.LogInformation("Authenticated UserID: {UserID}", userId);
+                    _logger.LogInformation("Authenticated UserId: {UserId}", userId);
                 }
                 else
                 {
@@ -55,7 +55,6 @@ public class AuthMiddleware(RequestDelegate next, ILogger<AuthMiddleware> logger
 
                 _logger.LogWarning("Authorization header is missing.");
             }
-
         }
 
     }
